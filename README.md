@@ -11,21 +11,49 @@ is called Guardian.
 
 ## Install
 
-You need 64-bit Windows 10 or 11.
+You need 64-bit Windows 10 or 11. Everything else is included.
 
-1. Download `GuardianSetup.exe` and `uninstall guardian.exe` from
+1. Download `GuardianSetup.exe` (about 105 MB) and `uninstall.guardian.exe` from
    [Releases](https://github.com/Jitu31415/persistence-lens-windows/releases/latest).
-   Keep the uninstaller somewhere safe.
+   Keep the uninstaller somewhere safe: you can't remove the app without it.
 2. Save your work, then run `GuardianSetup.exe` as administrator.
 
 It starts at once, and again every time the computer starts. There is no window or
-icon. The programs are not signed, so Windows or an antivirus may warn about them.
+icon. To check that it is running, open Task Manager, choose **Details** and look for
+`guardian.exe`. If it isn't there after a minute, restart the computer once.
+
+The programs are not signed, so Windows or an antivirus may warn about them.
 
 ## Uninstall
 
-Run `uninstall guardian.exe` as administrator. The password is `God`.
+1. On a laptop, plug in the charger. The uninstaller checks for it.
+2. Run `uninstall.guardian.exe` as administrator.
+3. Type the password, `God`, as soon as the box opens and press Enter.
 
-Its source code has been lost, so you can't check what it does before you run it.
+**Type it quickly.** The app closes small windows every 10 seconds, and the password
+box is one of them. If the box disappears, run the uninstaller again.
+
+It has worked when you see `[SUCCESS]`. The service and its folder are then gone.
+
+The uninstaller's source code has been lost, so you can't check what it does before
+you run it.
+
+## Tested on
+
+The installer was tested on new copies of Windows Server 2022 and 2025, with the
+Visual C++ runtime removed first. These are close to Windows 10 and 11, but not the
+same.
+
+| Check | Result |
+| --- | --- |
+| Starts straight after installing | Yes, on all 4 machines |
+| Comes back when its process is ended | Yes |
+| Refuses to have its service stopped or its files deleted | Yes |
+| Leaves a harmless window open | Yes |
+| Closes a window full of listed words | Minimised twice, closed after about 75 seconds |
+| Uninstaller removes the service and the folder | Yes, on both machines tried |
+
+Not tested: how well it recognises adult pictures, and starting again after a reboot.
 
 ## How it works
 
@@ -62,7 +90,7 @@ something was detected.
 | `release_build/install.bat` | Install step used by the installer, **with** the locks |
 | `release_build/config.json` | The sensitivity the installer uses |
 | `model.onnx` | The image model |
-| `uninstall guardian.exe` | Removes an installed copy (no source) |
+| `uninstall guardian.exe` | Removes an installed copy (no source). GitHub shows it as `uninstall.guardian.exe` in Releases |
 
 ## Run it from source
 
@@ -97,10 +125,25 @@ AdamCodd (Apache 2.0).
 
 ## Building
 
-Both programs were built with Nuitka into a `guardian.dist` folder, together with
-`model.onnx`. The exact build command isn't recorded here yet. Put that folder in
-`release_build` with Microsoft's `VC_redist.x64.exe`, then compile `setup.iss` with
-Inno Setup.
+You need Python 3.13, Visual Studio's C++ build tools and Inno Setup. Run these in the
+main folder:
+
+```powershell
+pip install nuitka==4.3.5 -r requirements.txt
+python -m nuitka --standalone --msvc=latest --windows-console-mode=disable --include-package=winrt --nofollow-import-to=onnxruntime.transformers,onnxruntime.quantization,onnxruntime.tools,tkinter guardian.py
+python -m nuitka --onefile --msvc=latest --windows-console-mode=disable --include-module=win32timezone service_host.py
+```
+
+Then:
+
+1. Move the new `guardian.dist` folder into `release_build`.
+2. Copy `service_host.exe` and `model.onnx` into it.
+3. Put Microsoft's [`vc_redist.x64.exe`](https://aka.ms/vs/17/release/vc_redist.x64.exe)
+   in `release_build`.
+4. Compile `release_build/setup.iss` with Inno Setup.
+
+Keep `--msvc=latest`. Without it Nuitka may use the Zig compiler, which builds for
+your own processor. The programs can then crash on other computers.
 
 `setup.iss` leaves out the `calibration` folder, because those images can be
 screenshots of your own screen. Keep it that way if you share the installer.

@@ -19,5 +19,6 @@ Source: "install.bat"; DestDir: "{tmp}"; Flags: deleteafterinstall
 Source: "vc_redist.x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 
 [Run]
-Filename: "{tmp}\install.bat"; StatusMsg: "Registering service and applying system locks..."; Flags: runhidden waituntilterminated
+; The runtime goes first: install.bat starts the app, which needs it.
 Filename: "{tmp}\vc_redist.x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "Installing Visual C++ Runtime..."; Flags: waituntilterminated
+Filename: "{tmp}\install.bat"; StatusMsg: "Registering service and applying system locks..."; Flags: runhidden waituntilterminated
