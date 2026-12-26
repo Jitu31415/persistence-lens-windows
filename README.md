@@ -5,10 +5,27 @@ An adult content blocker for your own Windows PC. Like
 looks at what is on the screen instead of using a list of websites. In the code it
 is called Guardian.
 
-> **Early version, for people who can read the code.** It closes windows without
-> asking, and the release installer makes it very hard to remove, even for an
-> administrator. Install it only on a computer you own, and never on someone
-> else's without their knowledge.
+> **Early version.** It closes windows without asking, and once installed it is hard
+> to remove without the uninstaller, even for an administrator. Install it only on a
+> computer you own, and never on someone else's without their knowledge.
+
+## Install
+
+You need 64-bit Windows 10 or 11.
+
+1. Download `GuardianSetup.exe` and `uninstall guardian.exe` from
+   [Releases](https://github.com/Jitu31415/persistence-lens-windows/releases/latest).
+   Keep the uninstaller somewhere safe.
+2. Save your work, then run `GuardianSetup.exe` as administrator.
+
+It starts at once, and again every time the computer starts. There is no window or
+icon. The programs are not signed, so Windows or an antivirus may warn about them.
+
+## Uninstall
+
+Run `uninstall guardian.exe` as administrator. The password is `God`.
+
+Its source code has been lost, so you can't check what it does before you run it.
 
 ## How it works
 
@@ -43,19 +60,21 @@ something was detected.
 | `install.bat` | Test install, **without** the locks |
 | `release_build/setup.iss` | Inno Setup recipe for the installer |
 | `release_build/install.bat` | Install step used by the installer, **with** the locks |
+| `release_build/config.json` | The sensitivity the installer uses |
+| `model.onnx` | The image model |
+| `uninstall guardian.exe` | Removes an installed copy (no source) |
 
 ## Run it from source
 
-You need Windows 10 or 11, Python 3, and an image model.
+You need Windows 10 or 11 and Python 3 (built with 3.13).
 
 ```powershell
+git clone https://github.com/Jitu31415/persistence-lens-windows.git
+cd persistence-lens-windows
 pip install -r requirements.txt
+copy release_build\config.json config.json
 python guardian.py
 ```
-
-**The model is not in this repo.** Put it next to `guardian.py` as `model.onnx`. It
-must take a 384 x 384 RGB image (input `1 x 3 x 384 x 384`, scaled to -1 to 1) and
-return two scores, with the adult content score second.
 
 Press `Ctrl+C` to stop it.
 
@@ -67,18 +86,27 @@ Press `Ctrl+C` to stop it.
   that file it uses 0.35, or works out a value from example images in
   `calibration/safe` and `calibration/unsafe`.
 
+An installed copy is locked, so change these before you build the installer.
+
+### The model
+
+`model.onnx` takes a 384 x 384 image and returns two scores, the second for adult
+content. It appears to be a compressed version of
+[vit-base-nsfw-detector](https://huggingface.co/AdamCodd/vit-base-nsfw-detector) by
+AdamCodd (Apache 2.0).
+
 ## Building
 
-Both programs were built with Nuitka into a `guardian.dist` folder, which the batch
-files and `setup.iss` expect. The exact build command isn't recorded here yet.
+Both programs were built with Nuitka into a `guardian.dist` folder, together with
+`model.onnx`. The exact build command isn't recorded here yet. Put that folder in
+`release_build` with Microsoft's `VC_redist.x64.exe`, then compile `setup.iss` with
+Inno Setup.
 
-**Before sharing an installer, remove your own `calibration` folder from
-`guardian.dist`.** `setup.iss` packs everything in that folder except the settings
-and logs, so any images in it go to everyone who gets the installer.
+`setup.iss` leaves out the `calibration` folder, because those images can be
+screenshots of your own screen. Keep it that way if you share the installer.
 
-## Removing it
-
-After the test install (`install.bat`), run these as administrator:
+`install.bat` in the main folder is for testing and skips the locks. To remove a
+test install, run these as administrator:
 
 ```bat
 sc stop MyWatchdogService
@@ -86,9 +114,8 @@ sc delete MyWatchdogService
 rmdir /s /q "C:\Program Files\MyWatchdog"
 ```
 
-After the release installer, these commands are refused. That is deliberate, so
-that it can't be switched off on impulse. There is no uninstaller in this repo yet,
-so don't use the release installer unless you accept that.
+After the real installer these commands are refused. That is deliberate, so that it
+can't be switched off on impulse. Use the uninstaller instead.
 
 ## Known limits
 

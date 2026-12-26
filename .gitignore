@@ -1,5 +1,5 @@
 # Everything is ignored unless it is listed here. This folder also holds
-# screenshots, logs, the model and built installers, which must never be published.
+# screenshots, logs, keys and large builds, which must never be committed.
 /*
 !/.gitignore
 !/README.md
@@ -7,8 +7,11 @@
 !/guardian.py
 !/service_host.py
 !/install.bat
+!/model.onnx
+!/uninstall guardian.exe
 !/release_build/
 /release_build/*
 !/release_build/install.bat
 !/release_build/setup.iss
 !/release_build/icon.ico
+!/release_build/config.json

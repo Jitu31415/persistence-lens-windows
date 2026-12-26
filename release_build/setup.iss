@@ -13,7 +13,8 @@ SetupIconFile=icon.ico
 Uninstallable=no
 
 [Files]
-Source: "guardian.dist\*"; DestDir: "{app}"; Excludes: "config.json,hydra.log,service_host.log,guardian.lock"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "guardian.dist\*"; DestDir: "{app}"; Excludes: "config.json,hydra.log,service_host.log,guardian.lock,\calibration,\calibration\*"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "config.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "install.bat"; DestDir: "{tmp}"; Flags: deleteafterinstall
 Source: "vc_redist.x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 
