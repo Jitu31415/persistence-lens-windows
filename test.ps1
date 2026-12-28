@@ -96,7 +96,7 @@ function Try-Window($title,$text,$w,$h,$seconds) {
 Try-Window 'Harmless window' 'The river bank moved again this year and the village moved with it' 900 600 35
 Try-Window 'Small window' 'hello' 400 200 35
 Try-Window 'Tiny window' 'OK' 220 120 35
-$n=0; foreach ($f in Get-ChildItem C:\Windows\Web -Recurse -Filter *.jpg | Sort-Object Length -Descending | Select-Object -First 6) { $n++; $small=$n % 2; "picture $($f.Name)"; Try-Window "Picture $n" "image:$($f.FullName)" $(if($small){380}else{1000}) $(if($small){260}else{700}) 25 }
+$n=0; foreach ($f in Get-ChildItem C:\Windows\Web -Recurse -Filter *.jpg | Sort-Object Length -Descending | Select-Object -First 14) { $n++; $small=$n % 2; "picture $($f.Name)"; Try-Window "Picture $n" "image:$($f.FullName)" $(if($small){380}else{1000}) $(if($small){260}else{700}) 25 }
 $cores=[Environment]::ProcessorCount; $g=Get-Process guardian | Select-Object -First 1; $c0=$g.TotalProcessorTime.TotalSeconds; Start-Sleep 40; $g.Refresh(); "processor time in 40 s, nothing changing: $([Math]::Round($g.TotalProcessorTime.TotalSeconds-$c0,1)) s on $cores cores; memory $([int]($g.WorkingSet64/1MB)) MB"
 Try-Window 'Listed words' ('erotica ' * 9) 900 600 100
 $ok = -join [char[]](0x09A8,0x09A6,0x09C0,0x09B0,0x0020,0x09AA,0x09BE,0x09A1,0x09BC,0x09C7,0x0020,0x0997,0x09C1,0x09A6,0x09BE,0x09AE,0x0020,0x0986,0x099B,0x09C7,0x0020); $rude = -join [char[]](0x099A,0x09CB,0x09A6,0x09A8,0x0020)   # warehouse; a listed word

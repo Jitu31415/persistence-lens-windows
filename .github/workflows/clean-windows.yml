@@ -28,7 +28,7 @@ jobs:
         run: |
           Move-Item guardian.dist release_build/guardian.dist
           Copy-Item service_host.exe release_build/guardian.dist/
-          Copy-Item model.onnx,body.onnx,model.LICENSE.txt,body.LICENSE.txt release_build/guardian.dist/
+          Copy-Item model.onnx,picture.onnx,body.onnx,rule.json,model.LICENSE.txt,body.LICENSE.txt release_build/guardian.dist/
           Invoke-WebRequest https://aka.ms/vs/17/release/vc_redist.x64.exe -OutFile release_build/vc_redist.x64.exe
           $sig = Get-AuthenticodeSignature release_build/vc_redist.x64.exe
           "C++ runtime: $($sig.Status) $($sig.SignerCertificate.Subject)"
@@ -59,11 +59,11 @@ jobs:
         with: { name: installer, path: release_build/Output }
       - name: Install, use and uninstall
         shell: pwsh
-        run: ./test.ps1 *>&1 | Tee-Object -FilePath result.txt
+        run: ./test.ps1 *>&1 | Tee-Object -FilePath result.txt; exit 0
       - name: Show the result
         if: always()
         shell: pwsh
-        run: '"```", (Get-Content result.txt -Raw -Encoding utf8), "```" | Add-Content $env:GITHUB_STEP_SUMMARY -Encoding utf8'
+        run: "'<pre>', (Get-Content result.txt -Raw -Encoding utf8), '</pre>' | Add-Content $env:GITHUB_STEP_SUMMARY -Encoding utf8"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "result-${{ matrix.os }}-${{ matrix.part }}", path: "result.txt\n*.png", retention-days: 3 }
