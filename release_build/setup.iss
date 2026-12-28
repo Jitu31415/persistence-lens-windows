@@ -9,12 +9,18 @@
   #error guardian.dist\tesserocr is missing. Build guardian.dist again as the README says.
 #endif
 
-; Both image models and their licences.
+; The image models, the rule for their scores, and their licences.
 #ifnexist "guardian.dist\model.onnx"
   #error guardian.dist\model.onnx is missing. Copy it there as the README says.
 #endif
+#ifnexist "guardian.dist\picture.onnx"
+  #error guardian.dist\picture.onnx is missing. Copy it there as the README says.
+#endif
+#ifnexist "guardian.dist\rule.json"
+  #error guardian.dist\rule.json is missing. Copy it there as the README says.
+#endif
 #ifnexist "guardian.dist\model.LICENSE.txt"
-  #error guardian.dist\model.LICENSE.txt is missing. It has to be shipped with model.onnx.
+  #error guardian.dist\model.LICENSE.txt is missing. It has to be shipped with model.onnx and picture.onnx.
 #endif
 #ifnexist "guardian.dist\body.onnx"
   #error guardian.dist\body.onnx is missing. Copy it there as the README says.
