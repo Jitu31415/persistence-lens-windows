@@ -13,9 +13,10 @@ is called Guardian.
 
 You need 64-bit Windows 10 or 11. Everything else is included.
 
-1. Download `GuardianSetup.exe` (about 97 MB) and `uninstall.guardian.exe` from
+1. Download `GuardianSetup.exe` (about 167 MB) and `uninstall.guardian.exe` from
    [Releases](https://github.com/Jitu31415/persistence-lens-windows/releases/latest).
    Keep the uninstaller somewhere safe: you can't remove the app without it.
+   If you have version 1.0, uninstall it first.
 2. Save your work, then run `GuardianSetup.exe` as administrator.
 
 It starts at once, and again every time the computer starts. There is no window or
@@ -37,7 +38,7 @@ you run it.
 
 ## Tested on
 
-The installer of version 1.0 was tested on new copies of Windows Server 2022 and 2025, with the
+The installer of version 1.1 was tested on new copies of Windows Server 2022 and 2025, with the
 Visual C++ runtime removed first. These are close to Windows 10 and 11, but not the
 same.
 
@@ -46,11 +47,15 @@ same.
 | Starts straight after installing | Yes, on all 4 machines |
 | Comes back when its process is ended | Yes |
 | Refuses to have its service stopped or its files deleted | Yes |
-| Leaves a harmless window open | Yes |
-| Closes a window full of listed words | Minimised twice, closed after about 75 seconds |
+| Leaves harmless windows open, also small ones and Bangla text | Yes |
+| Leaves Windows' own wallpapers open | 27 of 28. An abstract one with shiny orange shapes was closed |
+| Closes a window full of listed English or Bangla words | Minimised twice, closed after about 65 seconds |
 | Uninstaller removes the service and the folder | Yes, on both machines tried |
 
-Not tested: installing version 1.1 on a clean computer, and starting again after a reboot.
+It used about 510 MB of memory, and 4 to 8% of a processor with 4 cores while nothing on
+the screen changed.
+
+Not tested: starting again after a reboot, and installing over version 1.0.
 
 ## How it works
 
@@ -186,7 +191,8 @@ can't be switched off on impulse. Use the uninstaller instead.
 - It checks only the window in front, so content can show for several seconds
   before anything happens.
 - It makes mistakes in both directions. On 684 windows with ordinary pictures that
-  were not used to make the rule, it wrongly flagged 4 (0.6%). Save your work often.
+  were not used to make the rule, it wrongly flagged 4 (0.6%).
+  Shiny abstract shapes and metal are the usual mistakes. Save your work often.
 - It misses adult pictures too. In tests on 155 of them, with a rule fitted without the
   picture being judged, it caught about 89% at full size, 82% when they were 240 pixels
   high and 70% at 160 pixels. The limit is set high on purpose, to avoid false alarms.
