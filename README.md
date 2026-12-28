@@ -55,7 +55,7 @@ Not tested: installing version 1.1 on a clean computer, and starting again after
 ## How it works
 
 **Pictures.** Every 10 seconds it takes a picture of the window in front and scores
-it with two image models.
+it with three image models.
 
 - Two detections in a row, or three within a minute, close the window in front. A single
   one does nothing.
@@ -90,8 +90,9 @@ something was detected.
 | `release_build/setup.iss` | Inno Setup recipe for the installer |
 | `release_build/install.bat` | Install step used by the installer, **with** the locks |
 | `release_build/config.json` | The sensitivity the installer uses |
-| `model.onnx`, `model.LICENSE.txt` | The picture model and its licence |
+| `model.onnx`, `picture.onnx`, `model.LICENSE.txt` | The two picture models and their licence |
 | `body.onnx`, `body.LICENSE.txt` | The body model and its licence |
+| `rule.json` | Turns the scores of the models into one |
 | `tessdata/` | Tesseract's Bangla data and the licences that go with it |
 | `uninstall guardian.exe` | Removes an installed copy (no source). GitHub shows it as `uninstall.guardian.exe` in Releases |
 
@@ -114,22 +115,28 @@ Press `Ctrl+C` to stop it.
 - **Keywords:** `keywords.txt` is created on the first run. Put one word on each
   line, in any language.
 - **Sensitivity:** `threshold` in `config.json`. A lower number blocks more. Without
-  that file it uses 0.75, or works out a value from example images in
+  that file it uses 0.86, or works out a value from example images in
   `calibration/safe` and `calibration/unsafe`.
 
 An installed copy is locked, so change these before you build the installer.
 
 ### The models
 
-`model.onnx` judges the picture as a whole. It is
-[nsfw-image-detection-384](https://huggingface.co/Marqo/nsfw-image-detection-384) by Marqo
-(Apache 2.0), converted to ONNX.
+Two models judge the picture as a whole:
+
+- `model.onnx` appears to be a compressed version of
+  [vit-base-nsfw-detector](https://huggingface.co/AdamCodd/vit-base-nsfw-detector) by
+  AdamCodd (Apache 2.0).
+- `picture.onnx` is
+  [nsfw-image-detection-384](https://huggingface.co/Marqo/nsfw-image-detection-384) by
+  Marqo (Apache 2.0), converted to ONNX.
 
 `body.onnx` looks for exposed body parts. It runs at 640 px on the whole window, and at
 320 px on the window and three parts of it. It is `640m` from
 [NudeNet](https://github.com/notAI-tech/NudeNet) (AGPL-3.0), also used in the Android app.
 
-The three scores are added up to one from 0 to 1. The window is flagged from `threshold` on.
+`rule.json` turns their four scores into one from 0 to 1. It is a set of 25 small decision
+trees. The window is flagged from `threshold` on.
 
 ## Building
 
@@ -147,7 +154,8 @@ python -m nuitka --onefile --zig --target-arch=x86_64 --windows-console-mode=dis
 Then:
 
 1. Move the new `guardian.dist` folder into `release_build`.
-2. Copy `service_host.exe`, both `.onnx` files and both of their licences into it.
+2. Copy `service_host.exe`, the three `.onnx` files, `rule.json` and both `LICENSE.txt`
+   files into it.
 3. Put Microsoft's [`vc_redist.x64.exe`](https://aka.ms/vs/17/release/vc_redist.x64.exe)
    in `release_build`.
 4. Compile `release_build/setup.iss` with Inno Setup.
@@ -177,11 +185,9 @@ can't be switched off on impulse. Use the uninstaller instead.
 
 - It checks only the window in front, so content can show for several seconds
   before anything happens.
-- It makes mistakes in both directions. In tests it wrongly flagged about 1 in 100
-  ordinary screens. Film songs with revealing dance clothes were counted apart, and it
-  flagged about 1 in 7 of those. Save your work often.
-- It caught 97% of 155 adult pictures at full size, 95% when they were 240 pixels high
-  and 86% at 160 pixels. Pictures inside a very small window are missed more often.
-- The limits were chosen with these kinds of pictures, so expect somewhat lower results
-  in daily use.
+- It makes mistakes in both directions. On 684 windows with ordinary pictures that
+  were not used to make the rule, it wrongly flagged 4 (0.6%). Save your work often.
+- It misses adult pictures too. In tests on 155 of them, with a rule fitted without the
+  picture being judged, it caught about 89% at full size, 82% when they were 240 pixels
+  high and 70% at 160 pixels. The limit is set high on purpose, to avoid false alarms.
 - The service runs with full system rights.

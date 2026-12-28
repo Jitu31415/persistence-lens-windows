@@ -62,15 +62,13 @@ KEYWORDS_PATH = os.path.join(BASE_DIR, "keywords.txt")
 
 # ONNX Vision Config
 MODEL_PATH = os.path.join(BASE_DIR, "model.onnx")
+PICTURE_MODEL_PATH = os.path.join(BASE_DIR, "picture.onnx")
 BODY_MODEL_PATH = os.path.join(BASE_DIR, "body.onnx")
-DEFAULT_THRESHOLD = 0.75
-# Each score alone makes too many mistakes, so three are added up: the picture model, the body model on several
-# parts of the window (close), and the body model on the whole window in more detail (whole). The weights were
-# fitted on 847 ordinary and 663 adult pictures.
-PICTURE_WEIGHT = 1.812
-BODY_CLOSE_WEIGHT = 2.952
-BODY_WHOLE_WEIGHT = 1.906
-SCORE_OFFSET = 18.375
+RULE_PATH = os.path.join(BASE_DIR, "rule.json")
+DEFAULT_THRESHOLD = 0.86
+# Each model alone makes too many mistakes, so rule.json turns four scores into one: two models that judge the
+# picture, and the body model on several parts of the window (close) and on the whole window in more detail (whole).
+# It was fitted on 1853 ordinary windows and 663 adult pictures.
 BODY_CLOSE_SIZE = 320
 BODY_WHOLE_SIZE = 640
 BODY_EXPOSED = [2, 3, 4, 6, 14]
@@ -234,12 +232,17 @@ def close_window(hwnd):
 
 # --- 4. ONNX VISION ENGINE & FIRST-RUN CALIBRATION ---
 def init_models():
-    """The picture model (model.onnx) and the body model (body.onnx)."""
+    """The two picture models, the body model and the rule that turns their scores into one."""
     options = ort.SessionOptions()
     options.intra_op_num_threads = max(1, min(4, (os.cpu_count() or 2) // 2))
-    models = [ort.InferenceSession(path, options, providers=["CPUExecutionProvider"]) for path in (MODEL_PATH, BODY_MODEL_PATH)]
-    logging.info("Both image models loaded.")
-    return models
+    models = [
+        ort.InferenceSession(path, options, providers=["CPUExecutionProvider"])
+        for path in (MODEL_PATH, PICTURE_MODEL_PATH, BODY_MODEL_PATH)
+    ]
+    with open(RULE_PATH, "r", encoding="utf-8") as f:
+        rule = json.load(f)
+    logging.info("All image models loaded.")
+    return *models, rule
 
 
 def to_tensor(img_pil, size, resample):
@@ -247,11 +250,12 @@ def to_tensor(img_pil, size, resample):
     return np.transpose(img, (2, 0, 1))[None]
 
 
-def get_picture_score(session, img_pil):
-    tensor = (to_tensor(img_pil, 384, Image.Resampling.BICUBIC) - 0.5) / 0.5
-    logits = session.run(None, {"image": tensor})[0][0]
+def get_picture_score(session, img_pil, resample, adult):
+    """How sure a picture model is; adult says which of its two outputs means adult content."""
+    tensor = (to_tensor(img_pil, 384, resample) - 0.5) / 0.5
+    logits = session.run(None, {session.get_inputs()[0].name: tensor})[0][0]
     probs = np.exp(logits - np.max(logits))
-    return float(probs[0] / probs.sum())
+    return float(probs[adult] / probs.sum())
 
 
 def get_body_score(session, img_pil, size):
@@ -274,28 +278,27 @@ def body_views(img):
     return views
 
 
-def combine(picture, body_close, body_whole):
-    def log_odds(p):
-        return math.log((p + 0.02) / (1.02 - p))
-
-    total = (
-        PICTURE_WEIGHT * log_odds(picture)
-        + BODY_CLOSE_WEIGHT * log_odds(body_close)
-        + BODY_WHOLE_WEIGHT * log_odds(body_whole)
-        + SCORE_OFFSET
-    )
+def combine(rule, parts):
+    total = rule["start"]
+    for tree in rule["trees"]:
+        node = tree[0]
+        while len(node) > 1:
+            part, limit, low, high = node
+            node = tree[low if parts[part] <= limit else high]
+        total += node[0]
     return 1.0 / (1.0 + math.exp(-total))
 
 
 def get_adult_score(models, img_pil):
-    """Returns the score that decides, from 0 to 1, and the three it is made of."""
-    picture_model, body_model = models
+    """Returns the score that decides, from 0 to 1, and the four it is made of."""
+    first_model, second_model, body_model, rule = models
     parts = (
-        get_picture_score(picture_model, img_pil),
+        get_picture_score(first_model, img_pil, Image.Resampling.BILINEAR, 1),
+        get_picture_score(second_model, img_pil, Image.Resampling.BICUBIC, 0),
         max(get_body_score(body_model, view, BODY_CLOSE_SIZE) for view in body_views(img_pil)),
         get_body_score(body_model, img_pil, BODY_WHOLE_SIZE),
     )
-    return combine(*parts), parts
+    return combine(rule, parts), parts
 
 
 def _score_folder(models, folder_path):
@@ -451,7 +454,7 @@ def vision_watchdog_thread(models, threshold):
                     if flagged:
                         logging.warning(
                             f"Vision violation flagged for {app_name} (score={score:.4f}, threshold={threshold:.4f}, "
-                            f"picture={parts[0]:.3f}, body={parts[1]:.3f}/{parts[2]:.3f})."
+                            f"picture={parts[0]:.3f}/{parts[1]:.3f}, body={parts[2]:.3f}/{parts[3]:.3f})."
                         )
                     if close:
                         logging.warning(f"Confirmed on repeated checks. Closing {app_name}.")

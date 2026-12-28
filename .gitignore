@@ -8,6 +8,8 @@
 !/service_host.py
 !/install.bat
 !/model.onnx
+!/picture.onnx
+!/rule.json
 !/model.LICENSE.txt
 !/body.onnx
 !/body.LICENSE.txt
