@@ -5,17 +5,19 @@ from ctypes import wintypes
 import io
 import json
 import logging
+import math
 import msvcrt
 import os
 import re
 import sys
 import threading
 import time
+import unicodedata
 
 import mss
 import numpy as np
 import onnxruntime as ort
-from PIL import Image
+from PIL import Image, ImageOps, ImageStat
 import psutil
 import win32gui
 import win32process
@@ -24,6 +26,13 @@ import win32process
 from winrt.windows.graphics.imaging import BitmapDecoder
 from winrt.windows.media.ocr import OcrEngine
 from winrt.windows.storage.streams import DataWriter, InMemoryRandomAccessStream
+
+# Tesseract reads Bangla, which Windows' own text recognition doesn't offer. One thread is enough.
+os.environ.setdefault("OMP_THREAD_LIMIT", "1")
+try:
+    import tesserocr
+except ImportError:
+    tesserocr = None
 
 
 # --- 1. PATH & RUNTIME CONFIGURATION ---
@@ -53,15 +62,38 @@ KEYWORDS_PATH = os.path.join(BASE_DIR, "keywords.txt")
 
 # ONNX Vision Config
 MODEL_PATH = os.path.join(BASE_DIR, "model.onnx")
-DEFAULT_THRESHOLD = 0.35
+BODY_MODEL_PATH = os.path.join(BASE_DIR, "body.onnx")
+DEFAULT_THRESHOLD = 0.75
+# Each score alone makes too many mistakes, so three are added up: the picture model, the body model on several
+# parts of the window (close), and the body model on the whole window in more detail (whole). The weights were
+# fitted on 847 ordinary and 663 adult pictures.
+PICTURE_WEIGHT = 1.812
+BODY_CLOSE_WEIGHT = 2.952
+BODY_WHOLE_WEIGHT = 1.906
+SCORE_OFFSET = 18.375
+BODY_CLOSE_SIZE = 320
+BODY_WHOLE_SIZE = 640
+BODY_EXPOSED = [2, 3, 4, 6, 14]
 VALID_IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 INFERENCE_INTERVAL = 10.0
 VISION_BLOCK_DURATION = 600.0
+# One flagged picture is often a mistake, so a window is only closed after two checks in a row
+# or three within a minute, and an app is only blocked after two closings within ten minutes.
+IN_A_ROW_GAP = 2.5 * INFERENCE_INTERVAL
+FLAG_WINDOW = 60.0
+FLAGS_IN_WINDOW = 3
+CLOSINGS_TO_BLOCK = 2
+STRIKE_MEMORY = 600.0
 
 # WinRT OCR Config
 OCR_INTERVAL = 25.0
 OCR_PUNISH_DURATION = 600.0
 TARGET_OCR_LANGS = ("en", "bn", "hi", "ur")
+
+# Text is read from the full picture: at half size, words of normal size were missed.
+TESSDATA_DIR = os.path.join(BASE_DIR, "tessdata")
+OCR_MAX_WIDTH = 2560
+BANGLA_LETTER = re.compile("[\u0980-\u09ff]")
 
 DEFAULT_KEYWORDS = [
     "anal", "anus", "arse", "ass", "asshole", "ballsack", "bastard", "bdsm",
@@ -71,7 +103,68 @@ DEFAULT_KEYWORDS = [
     "ejaculate", "erection", "erotica", "facesit", "fag", "faggot", "feck",
     "fellatio", "fetish", "footjob", "fuck", "fucker", "fucking", "g-spot",
     "gangbang", "goddamn",
+    # Explicit words the Android list already had
+    "fingering", "bukkake", "creampie", "porn", "sex", "MILF", "pornography",
+    "xxx", "nsfw", "nude", "naked", "pussy", "boobs", "tits", "handjob",
+    "erotic", "bondage", "threesome", "incest", "lolita", "teen porn",
+    "bareback",
+    # English: other forms of the words above
+    "blowjobs", "blow job", "blow jobs", "handjobs", "hand job", "hand jobs",
+    "footjobs", "foot job", "rimjob", "rimjobs", "boobjob", "titjob", "titfuck",
+    "titty", "titties", "cocks", "cunts", "pussies", "dildos", "clit", "clits",
+    "cumshot", "cumshots", "creampies", "gangbangs", "gangbanged", "threesomes",
+    "orgy", "orgies", "milfs", "gilf", "nudes", "deepthroating", "facesitting",
+    "facefuck", "throatfuck", "assfuck", "buttfuck", "ejaculating", "bukkakes",
+    # English: acts, genres and toys
+    "porno", "pornos", "pornographic", "pornstar", "pornstars", "softcore",
+    "sextape", "sexcam", "sexting", "camgirl", "camgirls", "cam girls",
+    "hentai", "ahegao", "futanari", "lolicon", "shotacon", "femdom",
+    "dominatrix", "cuckold", "shemale", "ladyboy", "upskirt", "downblouse",
+    "cameltoe", "camel toe", "doggystyle", "doggy style",
+    "fisting", "strapon", "buttplug", "butt plug", "fleshlight", "ballgag",
+    "ball gag", "jerk off", "jerking off", "jack off", "jacking off", "fapping",
+    "cunnilingus", "anilingus", "bestiality", "zoophilia", "nympho",
+    "literotica",
+    # English: site names and spellings that dodge filters
+    "pornhub", "xvideos", "xnxx", "xhamster", "redtube", "youporn", "spankbang",
+    "eporner", "brazzers", "chaturbate", "stripchat", "bongacams", "livejasmin",
+    "rule34", "nhentai", "e-hentai", "p0rn", "pr0n", "s3x",
+    # Bangla in English letters. Left out on purpose: chudi (bangles), magi, voda, dhon, choti alone (small)
+    "choda", "chuda", "chodachudi", "chudachudi", "chodon", "chudai", "chudbo",
+    "chudlam", "chudte", "chudche", "chudmu", "bhoda", "gudmarani",
+    "choti golpo", "chotigolpo", "bangla choti", "choti kahini", "desi mms",
+    # Bangla: চোদা and its forms
+    "চোদা", "চুদা", "চোদার", "চুদার", "চোদাচুদি", "চুদাচুদি", "চোদাচুদির",
+    "চুদাচুদির", "চোদন", "চোদনের", "চোদনলীলা", "চোদনবাজ", "চোদনখোর", "চোদে",
+    "চুদে", "চোদো", "চুদো", "চুদি", "চুদব", "চুদবো", "চুদবে", "চুদমু", "চুদলাম",
+    "চুদল", "চুদলো", "চুদছে", "চুদছি", "চুদতে", "চুদেছে", "চুদেছি", "চুদিয়ে",
+    "চুদিয়েছি", "চোদাতে", "চুদাতে", "চোদাই", "চুদাই", "চোদাবো", "চোদানো",
+    # Bangla: body words with one sexual sense. Left out on purpose: বাড়া (increase), ধন (wealth), মাল (goods), দুধ (milk)
+    "গুদ", "গুদে", "গুদের", "গুদটা", "গুদমারা", "গুদমারানি", "ভোদা", "ভোদার",
+    "ভোদায়", "ভোদাটা", "ভুদা", "ভুদার", "বাঁড়া", "বাঁড়ার", "বাঁড়াটা", "ধোন",
+    "ধোনের", "ধোনে", "ধোনটা", "পোঁদ মারা", "পুটকি মারা", "ঠাপ", "ঠাপানো",
+    "ঠাপাতে", "ঠাপাচ্ছে", "ঠাপাচ্ছি", "ঠাপালাম",
+    # Bangla: pornography and erotic stories. Left out on purpose: চটি alone (sandals)
+    "পর্ন", "পর্নো", "পর্ণ", "পর্ণো", "পর্নের", "পর্নস্টার", "পর্ন স্টার",
+    "পর্নোগ্রাফি", "পর্নোগ্রাফির", "পর্ণোগ্রাফি", "পর্নোগ্রাফিক", "পর্নোছবি",
+    "পর্নহাব", "ব্লু ফিল্ম", "ব্লুফিল্ম", "চটি গল্প", "চটিগল্প", "চটি গল্পের",
+    "বাংলা চটি", "চটি কাহিনী", "চটি কাহিনি", "নগ্ন ছবি", "নগ্ন ভিডিও",
+    "উলঙ্গ ছবি", "উলঙ্গ ভিডিও", "ন্যাংটা ছবি", "ন্যাংটা ভিডিও", "নুড ছবি",
+    "নুড ভিডিও", "নুডস",
+    # Bangla: English words in Bangla letters
+    "সেক্স", "সেক্সের", "সেক্সভিডিও", "থ্রিসাম", "গ্যাংব্যাং", "ব্লোজব",
+    "ব্লো জব", "হ্যান্ডজব", "ডিপথ্রোট", "ক্রিমপাই", "ডিলডো", "মিল্ফ", "হেনতাই",
+    "হেন্টাই", "ইরোটিক", "ইরোটিকা", "এক্সএক্সএক্স", "ট্রিপল এক্স",
 ]
+
+# Swear words and words that health pages use, as in the Android app's second list. Ten of them count as one.
+WEAK_KEYWORDS = frozenset((
+    "anus", "arse", "ass", "bastard", "bitch", "bloody", "bollocks", "boner", "boob",
+    "breast", "clitoris", "coon", "crap", "damn", "dickhead", "douche", "douchebag",
+    "dyke", "erection", "fag", "faggot", "feck",
+))
+WEAK_WEIGHT = 0.1
+TEXT_LIMIT = 5
 
 _GLOBAL_DIR_HANDLE = None
 
@@ -103,7 +196,7 @@ def lock_directory():
 
 
 # --- 3. SHARED WINDOW UTILITIES ---
-def get_active_window_rect(check_evasion=False):
+def get_active_window_rect():
     hwnd = win32gui.GetForegroundWindow()
     if not hwnd:
         return None, None
@@ -115,9 +208,6 @@ def get_active_window_rect(check_evasion=False):
 
     if width <= 0 or height <= 0:
         return None, None
-
-    if check_evasion and (width < 250 or height < 250):
-        return "EVASION", hwnd
 
     return {"top": rect.top, "left": rect.left, "width": width, "height": height}, hwnd
 
@@ -143,32 +233,72 @@ def close_window(hwnd):
 
 
 # --- 4. ONNX VISION ENGINE & FIRST-RUN CALIBRATION ---
-def init_onnx_session():
-    providers = ["CUDAExecutionProvider", "DmlExecutionProvider", "CPUExecutionProvider"]
-    session = ort.InferenceSession(MODEL_PATH, providers=providers)
-    input_name = session.get_inputs()[0].name
-    logging.info(f"ONNX Session initialized with providers: {session.get_providers()}")
-    return session, input_name
+def init_models():
+    """The picture model (model.onnx) and the body model (body.onnx)."""
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = max(1, min(4, (os.cpu_count() or 2) // 2))
+    models = [ort.InferenceSession(path, options, providers=["CPUExecutionProvider"]) for path in (MODEL_PATH, BODY_MODEL_PATH)]
+    logging.info("Both image models loaded.")
+    return models
 
 
-def preprocess_image(img_pil):
-    img = img_pil.convert("RGB").resize((384, 384), Image.Resampling.BILINEAR)
-    img_data = np.array(img, dtype=np.float32) / 255.0
-    img_data = (img_data - 0.5) / 0.5
-    img_data = np.transpose(img_data, (2, 0, 1))
-    return np.expand_dims(img_data, axis=0)
+def to_tensor(img_pil, size, resample):
+    img = np.asarray(img_pil.convert("RGB").resize((size, size), resample), dtype=np.float32) / 255.0
+    return np.transpose(img, (2, 0, 1))[None]
 
 
-def get_nsfw_score(session, input_name, img_pil):
-    input_tensor = preprocess_image(img_pil)
-    outputs = session.run(None, {input_name: input_tensor})
-    logits = outputs[0][0]
-    exp_logits = np.exp(logits - np.max(logits))
-    probs = exp_logits / exp_logits.sum()
-    return float(probs[1])
+def get_picture_score(session, img_pil):
+    tensor = (to_tensor(img_pil, 384, Image.Resampling.BICUBIC) - 0.5) / 0.5
+    logits = session.run(None, {"image": tensor})[0][0]
+    probs = np.exp(logits - np.max(logits))
+    return float(probs[0] / probs.sum())
 
 
-def _score_folder(session, input_name, folder_path):
+def get_body_score(session, img_pil, size):
+    """How sure the body model is of the clearest exposed body part, or 0."""
+    tensor = to_tensor(img_pil, size, Image.Resampling.BILINEAR)
+    classes = session.run(None, {"images": tensor})[0][0][4:]
+    found = classes.max(axis=0)[np.isin(classes.argmax(axis=0), BODY_EXPOSED)]
+    return float(found.max()) if found.size else 0.0
+
+
+def body_views(img):
+    """The whole picture and, if it is clearly longer one way, three squares along it."""
+    side = min(img.size)
+    spare = max(img.size) - side
+    views = [img]
+    if spare >= side / 5:
+        for i in range(3):
+            x, y = (spare * i // 2, 0) if img.width > img.height else (0, spare * i // 2)
+            views.append(img.crop((x, y, x + side, y + side)))
+    return views
+
+
+def combine(picture, body_close, body_whole):
+    def log_odds(p):
+        return math.log((p + 0.02) / (1.02 - p))
+
+    total = (
+        PICTURE_WEIGHT * log_odds(picture)
+        + BODY_CLOSE_WEIGHT * log_odds(body_close)
+        + BODY_WHOLE_WEIGHT * log_odds(body_whole)
+        + SCORE_OFFSET
+    )
+    return 1.0 / (1.0 + math.exp(-total))
+
+
+def get_adult_score(models, img_pil):
+    """Returns the score that decides, from 0 to 1, and the three it is made of."""
+    picture_model, body_model = models
+    parts = (
+        get_picture_score(picture_model, img_pil),
+        max(get_body_score(body_model, view, BODY_CLOSE_SIZE) for view in body_views(img_pil)),
+        get_body_score(body_model, img_pil, BODY_WHOLE_SIZE),
+    )
+    return combine(*parts), parts
+
+
+def _score_folder(models, folder_path):
     scores = []
     if not os.path.isdir(folder_path):
         return scores
@@ -177,7 +307,7 @@ def _score_folder(session, input_name, folder_path):
             fpath = os.path.join(folder_path, fname)
             try:
                 with Image.open(fpath) as img:
-                    scores.append(get_nsfw_score(session, input_name, img))
+                    scores.append(get_adult_score(models, img)[0])
             except Exception as e:
                 logging.warning(f"Skipping calibration image {fname}: {e}")
     return scores
@@ -211,7 +341,7 @@ def compute_optimal_threshold(safe_scores, unsafe_scores):
     return best_thresh
 
 
-def load_or_calibrate_threshold(session, input_name):
+def load_or_calibrate_threshold(models):
     if os.path.exists(CONFIG_PATH):
         try:
             with open(CONFIG_PATH, "r", encoding="utf-8") as f:
@@ -226,8 +356,8 @@ def load_or_calibrate_threshold(session, input_name):
     logging.info("First run detected. Running ONNX threshold calibration...")
     safe_dir = os.path.join(CALIBRATION_DIR, "safe")
     unsafe_dir = os.path.join(CALIBRATION_DIR, "unsafe")
-    safe_scores = _score_folder(session, input_name, safe_dir)
-    unsafe_scores = _score_folder(session, input_name, unsafe_dir)
+    safe_scores = _score_folder(models, safe_dir)
+    unsafe_scores = _score_folder(models, unsafe_dir)
 
     if not safe_scores or not unsafe_scores:
         logging.warning(
@@ -252,15 +382,45 @@ def load_or_calibrate_threshold(session, input_name):
     return cfg["threshold"]
 
 
-def vision_watchdog_thread(session, input_name, threshold):
-    app_violations = {}
+class VisionStrikes:
+    """Decides what a flagged picture leads to. Old strikes expire instead of adding up for days."""
+
+    def __init__(self):
+        self.flags = {}
+        self.closings = {}
+        self.last_flagged = {}
+
+    def check(self, app, flagged, now):
+        """Returns (close the window, block the app) for one check of the window in front."""
+        if not flagged:
+            self.last_flagged.pop(app, None)
+            return False, False
+
+        previous = self.last_flagged.get(app)
+        in_a_row = previous is not None and now - previous <= IN_A_ROW_GAP
+        self.last_flagged[app] = now
+        flags = [t for t in self.flags.get(app, []) if now - t <= FLAG_WINDOW] + [now]
+        self.flags[app] = flags
+        if not in_a_row and len(flags) < FLAGS_IN_WINDOW:
+            return False, False
+
+        self.flags[app] = []
+        self.last_flagged.pop(app, None)
+        closings = [t for t in self.closings.get(app, []) if now - t <= STRIKE_MEMORY] + [now]
+        block = app != "UNKNOWN" and len(closings) >= CLOSINGS_TO_BLOCK
+        self.closings[app] = [] if block else closings
+        return True, block
+
+
+def vision_watchdog_thread(models, threshold):
+    strikes = VisionStrikes()
     blocked_apps = {}
-    mini_violation = 0
+    last_shot = None
 
     with mss.mss() as sct:
         while True:
             try:
-                rect, hwnd = get_active_window_rect(check_evasion=True)
+                rect, hwnd = get_active_window_rect()
 
                 if hwnd:
                     app_name = get_app_name(hwnd)
@@ -275,35 +435,32 @@ def vision_watchdog_thread(session, input_name, threshold):
                             logging.info(f"Block expired for {app_name}.")
                             del blocked_apps[app_name]
 
-                if rect == "EVASION":
-                    logging.warning("Spatial evasion detected. Executing termination.")
-                    close_window(hwnd)
-                elif rect and hwnd:
+                if rect and hwnd:
                     sct_img = sct.grab(rect)
-                    screenshot = Image.frombytes("RGB", sct_img.size, sct_img.bgra, "raw", "BGRX")
-                    score = get_nsfw_score(session, input_name, screenshot)
+                    # Nothing changed since the last check: keep its score, which spares the processor.
+                    shot = (sct_img.size, sct_img.bgra)
+                    if shot != last_shot:
+                        screenshot = Image.frombytes("RGB", sct_img.size, sct_img.bgra, "raw", "BGRX")
+                        score, parts = get_adult_score(models, screenshot)
+                        last_shot = shot
 
-                    if score >= threshold:
-                        current_time = time.time()
+                    current_time = time.time()
+                    flagged = score >= threshold
+                    close, block = strikes.check(app_name, flagged, current_time)
+
+                    if flagged:
                         logging.warning(
-                            f"Vision violation flagged for {app_name} (score={score:.4f}, threshold={threshold:.4f})."
+                            f"Vision violation flagged for {app_name} (score={score:.4f}, threshold={threshold:.4f}, "
+                            f"picture={parts[0]:.3f}, body={parts[1]:.3f}/{parts[2]:.3f})."
                         )
-                        mini_violation += 1
-
-                        if mini_violation >= 2:
-                            close_window(hwnd)
-                            mini_violation = 0
-
-                        if app_name != "UNKNOWN":
-                            violations = app_violations.get(app_name, 0) + 1
-                            app_violations[app_name] = violations
-
-                            if violations >= 3:
-                                logging.warning(
-                                    f"Threshold met. Enforcing {VISION_BLOCK_DURATION}s block on {app_name}."
-                                )
-                                blocked_apps[app_name] = current_time + VISION_BLOCK_DURATION
-                                app_violations[app_name] = 0
+                    if close:
+                        logging.warning(f"Confirmed on repeated checks. Closing {app_name}.")
+                        close_window(hwnd)
+                    if block:
+                        logging.warning(
+                            f"Threshold met. Enforcing {VISION_BLOCK_DURATION}s block on {app_name}."
+                        )
+                        blocked_apps[app_name] = current_time + VISION_BLOCK_DURATION
             except Exception as e:
                 logging.error(f"Vision loop error: {e}")
 
@@ -311,6 +468,21 @@ def vision_watchdog_thread(session, input_name, threshold):
 
 
 # --- 5. MULTILINGUAL WINRT OCR ENGINE ---
+# Python's \w leaves out vowel signs, so a short Bangla word would also match inside a longer one.
+# These are the combining marks of Latin, Arabic/Urdu, Devanagari and Bangla.
+WORD_CHAR = (
+    r"[\w\u0300-\u036f\u0610-\u061a\u064b-\u065f\u0670"
+    r"\u0900-\u0903\u093a-\u094f\u0951-\u0957\u0962\u0963"
+    r"\u0981-\u0983\u09bc-\u09cd\u09d7\u09e2\u09e3]"
+)
+ZERO_WIDTH = re.compile("[\u200b-\u200d\u2060\ufeff]")
+
+
+def normalize_text(text):
+    """Bangla letters such as \u09df can be stored in two ways; make the screen text and the list agree."""
+    return ZERO_WIDTH.sub("", unicodedata.normalize("NFKC", text))
+
+
 def load_keyword_pattern(path):
     if not os.path.exists(path):
         with open(path, "w", encoding="utf-8") as f:
@@ -320,17 +492,22 @@ def load_keyword_pattern(path):
 
     with open(path, "r", encoding="utf-8") as f:
         terms = [
-            re.escape(line.strip())
+            re.escape(normalize_text(line.strip()))
             for line in f
             if line.strip() and not line.lstrip().startswith("#")
         ]
+    terms.sort(key=len, reverse=True)
 
     if not terms:
         logging.warning(f"No active keywords found in {path}.")
         return None
 
     logging.info(f"Loaded {len(terms)} multilingual keywords from {path}")
-    return re.compile(r"(?<!\w)(?:" + "|".join(terms) + r")(?!\w)", re.IGNORECASE | re.UNICODE)
+    return re.compile(f"(?<!{WORD_CHAR})(?:" + "|".join(terms) + f")(?!{WORD_CHAR})", re.IGNORECASE)
+
+
+def text_score(words):
+    return sum(WEAK_WEIGHT if w.lower() in WEAK_KEYWORDS else 1 for w in words)
 
 
 def init_ocr_engines(target_prefixes=TARGET_OCR_LANGS):
@@ -355,8 +532,35 @@ def init_ocr_engines(target_prefixes=TARGET_OCR_LANGS):
     return engines
 
 
-async def extract_optical_text(ocr_engines):
-    rect, hwnd = get_active_window_rect(check_evasion=False)
+def init_bangla_ocr():
+    """Returns the Tesseract engine, or None; the rest of the app works without it."""
+    if tesserocr is None or not os.path.exists(os.path.join(TESSDATA_DIR, "ben.traineddata")):
+        logging.warning("Tesseract or its Bangla data is missing. Bangla letters won't be read.")
+        return None
+    try:
+        engine = tesserocr.PyTessBaseAPI(path=TESSDATA_DIR + os.sep, lang="ben", psm=tesserocr.PSM.AUTO)
+        logging.info("Initialized Tesseract for Bangla.")
+        return engine
+    except Exception as e:
+        logging.error(f"Tesseract initialization failed: {e}")
+        return None
+
+
+def read_bangla(engine, img):
+    """Returns only the words with Bangla letters: Windows reads the English, which must not count twice."""
+    try:
+        gray = img.convert("L")
+        if ImageStat.Stat(gray).median[0] < 128:  # dark mode
+            gray = ImageOps.invert(gray)
+        engine.SetImage(gray)
+        return " ".join(w for w in engine.GetUTF8Text().split() if BANGLA_LETTER.search(w))
+    except Exception as e:
+        logging.error(f"Bangla OCR exception: {e}")
+        return ""
+
+
+async def extract_optical_text(ocr_engines, bangla_ocr=None):
+    rect, hwnd = get_active_window_rect()
     if not rect:
         return "", None
     try:
@@ -364,7 +568,11 @@ async def extract_optical_text(ocr_engines):
             sct_img = sct.grab(rect)
             img = Image.frombytes("RGB", sct_img.size, sct_img.bgra, "raw", "BGRX")
 
-        img = img.resize((max(1, img.width // 2), max(1, img.height // 2)), Image.Resampling.BILINEAR)
+        if img.width > OCR_MAX_WIDTH:
+            height = max(1, img.height * OCR_MAX_WIDTH // img.width)
+            img = img.resize((OCR_MAX_WIDTH, height), Image.Resampling.BILINEAR)
+
+        bangla_text = await asyncio.to_thread(read_bangla, bangla_ocr, img) if bangla_ocr else ""
 
         img_byte_arr = io.BytesIO()
         img.save(img_byte_arr, format="PNG")
@@ -380,7 +588,7 @@ async def extract_optical_text(ocr_engines):
         decoder = await BitmapDecoder.create_async(stream)
         bitmap = await decoder.get_software_bitmap_async()
 
-        extracted_chunks = []
+        extracted_chunks = [bangla_text] if bangla_text else []
         for engine in ocr_engines:
             result = await engine.recognize_async(bitmap)
             if result.text:
@@ -395,17 +603,19 @@ async def extract_optical_text(ocr_engines):
 async def optical_watchdog_loop():
     keyword_pattern = load_keyword_pattern(KEYWORDS_PATH)
     ocr_engines = init_ocr_engines()
+    bangla_ocr = init_bangla_ocr()
 
-    if not ocr_engines or keyword_pattern is None:
+    if not (ocr_engines or bangla_ocr) or keyword_pattern is None:
         logging.critical("OCR engines or keyword pattern unavailable. Optical watchdog disabled.")
         while True:
             await asyncio.sleep(3600)
 
     punished_windows = {}
     soft_eject = 0
+    last_eject = 0.0
 
     while True:
-        screen_text, hwnd = await extract_optical_text(ocr_engines)
+        screen_text, hwnd = await extract_optical_text(ocr_engines, bangla_ocr)
         now = time.time()
 
         punished_windows = {h: exp for h, exp in punished_windows.items() if exp > now}
@@ -415,9 +625,10 @@ async def optical_watchdog_loop():
                 logging.info(f"Window {hwnd} under active OCR penalty. Minimizing.")
                 minimize_window(hwnd)
             else:
-                violations = keyword_pattern.findall(screen_text)
-                if len(violations) > 5:
-                    soft_eject += 1
+                violations = keyword_pattern.findall(normalize_text(screen_text))
+                if text_score(violations) > TEXT_LIMIT:
+                    soft_eject = soft_eject + 1 if now - last_eject <= STRIKE_MEMORY else 1
+                    last_eject = now
                     logging.warning(
                         f"Semantic violations detected ({len(violations)} matches, streak={soft_eject})."
                     )
@@ -440,17 +651,17 @@ async def main():
         return
 
     try:
-        session, input_name = init_onnx_session()
+        models = init_models()
     except Exception as e:
         logging.critical(f"ONNX Runtime initialization failed: {e}")
         sys.exit(1)
 
-    threshold = load_or_calibrate_threshold(session, input_name)
+    threshold = load_or_calibrate_threshold(models)
 
     logging.info("Guardian initialized.")
     threading.Thread(
         target=vision_watchdog_thread,
-        args=(session, input_name, threshold),
+        args=(models, threshold),
         daemon=True,
     ).start()
 

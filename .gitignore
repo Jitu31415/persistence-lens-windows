@@ -8,7 +8,11 @@
 !/service_host.py
 !/install.bat
 !/model.onnx
+!/model.LICENSE.txt
+!/body.onnx
+!/body.LICENSE.txt
 !/uninstall guardian.exe
+!/tessdata/
 !/release_build/
 /release_build/*
 !/release_build/install.bat

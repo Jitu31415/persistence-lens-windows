@@ -13,7 +13,7 @@ is called Guardian.
 
 You need 64-bit Windows 10 or 11. Everything else is included.
 
-1. Download `GuardianSetup.exe` (about 105 MB) and `uninstall.guardian.exe` from
+1. Download `GuardianSetup.exe` (about 97 MB) and `uninstall.guardian.exe` from
    [Releases](https://github.com/Jitu31415/persistence-lens-windows/releases/latest).
    Keep the uninstaller somewhere safe: you can't remove the app without it.
 2. Save your work, then run `GuardianSetup.exe` as administrator.
@@ -30,9 +30,6 @@ The programs are not signed, so Windows or an antivirus may warn about them.
 2. Run `uninstall.guardian.exe` as administrator.
 3. Type the password, `God`, as soon as the box opens and press Enter.
 
-**Type it quickly.** The app closes small windows every 10 seconds, and the password
-box is one of them. If the box disappears, run the uninstaller again.
-
 It has worked when you see `[SUCCESS]`. The service and its folder are then gone.
 
 The uninstaller's source code has been lost, so you can't check what it does before
@@ -40,7 +37,7 @@ you run it.
 
 ## Tested on
 
-The installer was tested on new copies of Windows Server 2022 and 2025, with the
+The installer of version 1.0 was tested on new copies of Windows Server 2022 and 2025, with the
 Visual C++ runtime removed first. These are close to Windows 10 and 11, but not the
 same.
 
@@ -53,22 +50,26 @@ same.
 | Closes a window full of listed words | Minimised twice, closed after about 75 seconds |
 | Uninstaller removes the service and the folder | Yes, on both machines tried |
 
-Not tested: how well it recognises adult pictures, and starting again after a reboot.
+Not tested: installing version 1.1 on a clean computer, and starting again after a reboot.
 
 ## How it works
 
 **Pictures.** Every 10 seconds it takes a picture of the window in front and scores
-it with an image model.
+it with two image models.
 
-- Every second detection closes the window in front.
-- Three detections in the same app block that app for 10 minutes.
+- Two detections in a row, or three within a minute, close the window in front. A single
+  one does nothing.
+- Closing the same app twice within 10 minutes blocks that app for 10 minutes.
 
 **Text.** Every 25 seconds it reads the text in the window with Windows' own text
-recognition, in English, Bangla, Hindi and Urdu where those languages are
-installed.
+recognition, in English. Windows has none for Bangla, so the app brings
+[Tesseract](https://github.com/tesseract-ocr/tesseract) for that, which also works
+without internet. Hindi and Urdu are not read.
 
-- More than five matches with the keyword list minimises the window.
-- The third time, it closes the window and keeps it minimised for 10 minutes.
+- More than five matches with the keyword list minimises the window. Swear words and
+  words that health pages use, such as "breast", count only a tenth.
+- The third time within 10 minutes of the last, it closes the window and keeps it
+  minimised for 10 minutes.
 
 **Staying on.** A Windows service starts it with the computer and restarts it if it
 stops. The service appears in Windows as "System Telemetry Watchdog".
@@ -89,7 +90,9 @@ something was detected.
 | `release_build/setup.iss` | Inno Setup recipe for the installer |
 | `release_build/install.bat` | Install step used by the installer, **with** the locks |
 | `release_build/config.json` | The sensitivity the installer uses |
-| `model.onnx` | The image model |
+| `model.onnx`, `model.LICENSE.txt` | The picture model and its licence |
+| `body.onnx`, `body.LICENSE.txt` | The body model and its licence |
+| `tessdata/` | Tesseract's Bangla data and the licences that go with it |
 | `uninstall guardian.exe` | Removes an installed copy (no source). GitHub shows it as `uninstall.guardian.exe` in Releases |
 
 ## Run it from source
@@ -111,39 +114,49 @@ Press `Ctrl+C` to stop it.
 - **Keywords:** `keywords.txt` is created on the first run. Put one word on each
   line, in any language.
 - **Sensitivity:** `threshold` in `config.json`. A lower number blocks more. Without
-  that file it uses 0.35, or works out a value from example images in
+  that file it uses 0.75, or works out a value from example images in
   `calibration/safe` and `calibration/unsafe`.
 
 An installed copy is locked, so change these before you build the installer.
 
-### The model
+### The models
 
-`model.onnx` takes a 384 x 384 image and returns two scores, the second for adult
-content. It appears to be a compressed version of
-[vit-base-nsfw-detector](https://huggingface.co/AdamCodd/vit-base-nsfw-detector) by
-AdamCodd (Apache 2.0).
+`model.onnx` judges the picture as a whole. It is
+[nsfw-image-detection-384](https://huggingface.co/Marqo/nsfw-image-detection-384) by Marqo
+(Apache 2.0), converted to ONNX.
+
+`body.onnx` looks for exposed body parts. It runs at 640 px on the whole window, and at
+320 px on the window and three parts of it. It is `640m` from
+[NudeNet](https://github.com/notAI-tech/NudeNet) (AGPL-3.0), also used in the Android app.
+
+The three scores are added up to one from 0 to 1. The window is flagged from `threshold` on.
 
 ## Building
 
-You need Python 3.13, Visual Studio's C++ build tools and Inno Setup. Run these in the
-main folder:
+You need Python 3.13 and Inno Setup. Nuitka downloads the Zig compiler if it isn't there.
+Use a new virtual environment, so that nothing else gets into the installer. Run these in
+the main folder:
 
 ```powershell
 pip install nuitka==4.3.5 -r requirements.txt
-python -m nuitka --standalone --msvc=latest --windows-console-mode=disable --include-package=winrt --nofollow-import-to=onnxruntime.transformers,onnxruntime.quantization,onnxruntime.tools,tkinter guardian.py
-python -m nuitka --onefile --msvc=latest --windows-console-mode=disable --include-module=win32timezone service_host.py
+$env:LDFLAGS = "-mcpu=x86_64"
+python -m nuitka --standalone --zig --target-arch=x86_64 --windows-console-mode=disable --include-package=winrt --include-package=tesserocr --include-data-dir=tessdata=tessdata --nofollow-import-to=onnxruntime.transformers,onnxruntime.quantization,onnxruntime.tools,tkinter guardian.py
+python -m nuitka --onefile --zig --target-arch=x86_64 --windows-console-mode=disable --include-module=win32timezone service_host.py
 ```
 
 Then:
 
 1. Move the new `guardian.dist` folder into `release_build`.
-2. Copy `service_host.exe` and `model.onnx` into it.
+2. Copy `service_host.exe`, both `.onnx` files and both of their licences into it.
 3. Put Microsoft's [`vc_redist.x64.exe`](https://aka.ms/vs/17/release/vc_redist.x64.exe)
    in `release_build`.
 4. Compile `release_build/setup.iss` with Inno Setup.
 
-Keep `--msvc=latest`. Without it Nuitka may use the Zig compiler, which builds for
-your own processor. The programs can then crash on other computers.
+Keep the `LDFLAGS` line. Without it Zig adds a library made for your own processor, and
+the programs can then crash on other computers.
+
+If the new `guardian.exe` stops at once, delete `msvcp140.dll` and both `vcruntime140` files
+next to it. They are too old for the image models. `setup.iss` leaves them out by itself.
 
 `setup.iss` leaves out the `calibration` folder, because those images can be
 screenshots of your own screen. Keep it that way if you share the installer.
@@ -164,7 +177,11 @@ can't be switched off on impulse. Use the uninstaller instead.
 
 - It checks only the window in front, so content can show for several seconds
   before anything happens.
-- It closes any front window smaller than 250 pixels in width or height, which can
-  include ordinary dialogs. Save your work often.
-- It makes mistakes in both directions. How often hasn't been measured.
+- It makes mistakes in both directions. In tests it wrongly flagged about 1 in 100
+  ordinary screens. Film songs with revealing dance clothes were counted apart, and it
+  flagged about 1 in 7 of those. Save your work often.
+- It caught 97% of 155 adult pictures at full size, 95% when they were 240 pixels high
+  and 86% at 160 pixels. Pictures inside a very small window are missed more often.
+- The limits were chosen with these kinds of pictures, so expect somewhat lower results
+  in daily use.
 - The service runs with full system rights.
